@@ -11,9 +11,9 @@ env_v = get_option('VERSION')
 ver   = env_v != '' ? env_v : git_v
 
 # Dependencies
-libusb_dep = dependency('libusb-1.0')
-libxml_dep = dependency('libxml-2.0')
-libzip_dep = dependency('libzip')
+libusb_dep = dependency('libusb-1.0', static: true)
+libxml_dep = dependency('libxml-2.0', static: true)
+libzip_dep = dependency('libzip', static: true)
 help2man = find_program('help2man', required: false)
 cmocka_dep = dependency('cmocka', required: get_option('tests'))
 
@@ -28,9 +28,11 @@ if host_machine.system() == 'windows'
   # SetupAPI / cfgmgr32 are needed by the QUD backend to enumerate Qualcomm
   # COM ports exposed by the official QDLoader 9008 driver.
   setupapi_dep = [
-    meson.get_compiler('c').find_library('setupapi', required : false),
-    meson.get_compiler('c').find_library('cfgmgr32', required : false),
+    meson.get_compiler('c').find_library('setupapi', required : false, static: true),
+    meson.get_compiler('c').find_library('cfgmgr32', required : false, static: true),
   ]
+  add_project_link_arguments('-static', '-static-libgcc', language: 'c')
+  add_project_arguments('-DLIBXML_STATIC', '-DZIP_STATIC', language: 'c')
 endif
 
 common_dep = [libusb_dep, libxml_dep, libzip_dep, ws2_dep, setupapi_dep]
