@@ -1754,6 +1754,23 @@ void firehose_free_ops(struct list_head *ops)
 	}
 }
 
+static void log_progress(int step, int num_steps)
+{
+	ux_info("Progress %d%%\n", (step) * 100 / (num_steps));
+}
+
+static int get_num_program_steps(struct list_head *ops)
+{
+	struct firehose_op *op;
+	int num_steps = 0;
+
+	list_for_each_entry(op, ops, node) {
+		num_steps++;
+	}
+
+	return num_steps;
+}
+
 static int firehose_execute_ops(struct qdl_device *qdl, struct list_head *ops)
 {
 	unsigned int patch_count = 0;
@@ -1762,8 +1779,14 @@ static int firehose_execute_ops(struct qdl_device *qdl, struct list_head *ops)
 	struct firehose_op *op;
 	unsigned int patch_idx = 0;
 	int ret;
+	int step = 0;
+	int num_steps = get_num_program_steps(ops);
 
 	list_for_each_entry(op, ops, node) {
+
+		step++;
+		log_progress(step, num_steps);
+
 		switch (op->type) {
 		case FIREHOSE_OP_CONFIGURE:
 			ret = firehose_detect_and_configure(qdl, false, op->storage_type, 5);
