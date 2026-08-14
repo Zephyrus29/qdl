@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -85,6 +86,58 @@ unsigned int attr_as_unsigned(xmlNode *node, const char *attr, int *errors)
 	ret = (unsigned int)strtoul((char *)value, NULL, 0);
 	xmlFree(value);
 	return ret;
+}
+
+/**
+ * attr_as_unsigned_or_expr() - read a numeric attribute that may be symbolic
+ *
+ * Firehose lets the sizing attributes of a tag be written as expressions that
+ * the programmer evaluates against the actual storage device, e.g.
+ * num_partition_sectors="NUM_DISK_SECTORS-14168889." to cover the remainder of
+ * the disk. Such a value can't be resolved on the host, so return 0 and hand
+ * back a copy of the expression in @expr for the caller to forward verbatim.
+ * Plain numbers are returned as usual, with @expr left NULL.
+ */
+unsigned int attr_as_unsigned_or_expr(xmlNode *node, const char *attr,
+				      const char **expr, int *errors)
+{
+	unsigned long ret;
+	xmlChar *value;
+	const char *str;
+	char *endptr;
+
+	*expr = NULL;
+
+	value = xmlGetProp(node, (xmlChar *)attr);
+	if (!value) {
+		(*errors)++;
+		return 0;
+	}
+
+	str = (const char *)value;
+	while (isspace((unsigned char)*str))
+		str++;
+
+	errno = 0;
+	ret = strtoul(str, &endptr, 0);
+	while (isspace((unsigned char)*endptr))
+		endptr++;
+
+	if (endptr == str || *endptr != '\0' || errno == ERANGE || ret > UINT_MAX) {
+		/*
+		 * An empty attribute is not an expression; leave it at 0 so the
+		 * caller can reject it as it would any other unusable value.
+		 */
+		if (*str != '\0') {
+			*expr = strdup(str);
+			if (!*expr)
+				(*errors)++;
+		}
+		ret = 0;
+	}
+
+	xmlFree(value);
+	return (unsigned int)ret;
 }
 
 const char *attr_as_string(xmlNode *node, const char *attr, int *errors)

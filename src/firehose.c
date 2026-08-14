@@ -596,13 +596,23 @@ static int firehose_try_configure(struct qdl_device *qdl, bool skip_storage_init
 
 static int firehose_erase(struct qdl_device *qdl, struct firehose_op *program)
 {
+	const char *num_sectors;
 	unsigned int sector_size;
+	char num_sectors_buf[24];
 	xmlNode *root;
 	xmlNode *node;
 	xmlDoc *doc;
 	int ret;
 
 	sector_size = program->sector_size ? : qdl->sector_size;
+
+	if (program->num_sectors_expr) {
+		num_sectors = program->num_sectors_expr;
+	} else {
+		snprintf(num_sectors_buf, sizeof(num_sectors_buf), "%u",
+			 program->num_sectors);
+		num_sectors = num_sectors_buf;
+	}
 
 	doc = xmlNewDoc((xmlChar *)"1.0");
 	root = xmlNewNode(NULL, (xmlChar *)"data");
@@ -616,9 +626,10 @@ static int firehose_erase(struct qdl_device *qdl, struct firehose_op *program)
 	 * Omitting num_sectors and start_sector attributes tells the programmer
 	 * to erase the full physical partition.
 	 */
-	if (program->num_sectors > 0) {
-		xml_setpropf(node, "num_partition_sectors", "%d", program->num_sectors);
-		xml_setpropf(node, "start_sector", "%s", program->start_sector);
+	if (program->num_sectors_expr || program->num_sectors > 0) {
+		xml_setpropf(node, "num_partition_sectors", "%s", num_sectors);
+		xml_setpropf(node, "start_sector", "%s",
+			     program->start_sector ? program->start_sector : "0");
 	}
 	if (qdl->slot != UINT_MAX) {
 		xml_setpropf(node, "slot", "%u", qdl->slot);
@@ -635,9 +646,11 @@ static int firehose_erase(struct qdl_device *qdl, struct firehose_op *program)
 
 	ret = firehose_read(qdl, 30000, firehose_generic_parser, NULL);
 	if (ret)
-		ux_err("failed to erase %s+0x%x\n", program->start_sector, program->num_sectors);
+		ux_err("failed to erase %s+%s\n",
+		       program->start_sector ? program->start_sector : "0", num_sectors);
 	else
-		ux_info("successfully erased %s+0x%x\n", program->start_sector, program->num_sectors);
+		ux_info("successfully erased %s+%s\n",
+			program->start_sector ? program->start_sector : "0", num_sectors);
 
 out:
 	xmlFreeDoc(doc);
@@ -1734,6 +1747,7 @@ void firehose_free_ops(struct list_head *ops)
 		free((void *)op->label);
 		free((void *)op->start_sector);
 		free((void *)op->gpt_partition);
+		free((void *)op->num_sectors_expr);
 		free((void *)op->value);
 		free((void *)op->what);
 		free(op);

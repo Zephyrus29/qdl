@@ -207,6 +207,7 @@ void firehose_free_ops(struct list_head *ops)
 		free((void *)op->label);
 		free((void *)op->start_sector);
 		free((void *)op->gpt_partition);
+		free((void *)op->num_sectors_expr);
 		free((void *)op->value);
 		free((void *)op->what);
 		free(op);
@@ -243,6 +244,29 @@ static xmlDoc *build_program_doc(const char *filename)
 	assert_true(ret > 0 && (size_t)ret < sizeof(xml));
 
 	return xmlReadMemory(xml, ret, "program.xml", NULL, 0);
+}
+
+static xmlDoc *build_erase_doc(const char *num_partition_sectors)
+{
+	char xml[1024];
+	int ret;
+
+	ret = snprintf(xml, sizeof(xml),
+		       "<data>"
+		       "<erase "
+		       "SECTOR_SIZE_IN_BYTES=\"512\" "
+		       "file_sector_offset=\"0\" "
+		       "filename=\"\" "
+		       "label=\"userdata\" "
+		       "num_partition_sectors=\"%s\" "
+		       "physical_partition_number=\"0\" "
+		       "start_sector=\"14168856\""
+		       "/>"
+		       "</data>",
+		       num_partition_sectors);
+	assert_true(ret > 0 && (size_t)ret < sizeof(xml));
+
+	return xmlReadMemory(xml, ret, "rawprogram0.xml", NULL, 0);
 }
 
 static struct firehose_op *get_only_op(struct list_head *ops)
@@ -422,6 +446,114 @@ static void test_missing_file_is_tolerated_with_allow_missing(void **state)
 	xmlFreeDoc(doc);
 }
 
+static struct firehose_op *get_only_erase_op(struct list_head *ops)
+{
+	struct firehose_op *op;
+	struct list_head *it;
+	size_t count = 0;
+
+	list_for_each(it, ops)
+		count++;
+
+	if (count != 1)
+		fail_msg("expected exactly one firehose op, got %zu", count);
+
+	op = list_entry_first(ops, struct firehose_op, node);
+	if (op->type != FIREHOSE_OP_ERASE)
+		fail_msg("expected firehose op type ERASE, got %d", op->type);
+
+	return op;
+}
+
+static void test_erase_num_sectors_expression_is_deferred(void **state)
+{
+	const char *expr = "NUM_DISK_SECTORS-14168889.";
+	struct firehose_op *op;
+	struct list_head ops = LIST_INIT(ops);
+	xmlDoc *doc;
+	int ret;
+
+	(void)state;
+
+	doc = build_erase_doc(expr);
+	if (!doc)
+		fail_msg("failed to parse synthetic erase XML");
+
+	ret = program_load_xml(&ops, doc, NULL, TEST_PROGRAM_FILE, false, false, NULL, TEST_INCDIR);
+	if (ret)
+		fail_msg("symbolic num_partition_sectors should be accepted, got %d", ret);
+
+	op = get_only_erase_op(&ops);
+	if (op->num_sectors)
+		fail_msg("symbolic num_partition_sectors should leave num_sectors at 0, got %u",
+			 op->num_sectors);
+	if (!op->num_sectors_expr)
+		fail_msg("symbolic num_partition_sectors should be retained as an expression");
+	assert_string_equal(op->num_sectors_expr, expr);
+
+	firehose_free_ops(&ops);
+	xmlFreeDoc(doc);
+}
+
+static void test_erase_num_sectors_literal_is_parsed(void **state)
+{
+	struct firehose_op *op;
+	struct list_head ops = LIST_INIT(ops);
+	xmlDoc *doc;
+	int ret;
+
+	(void)state;
+
+	doc = build_erase_doc("33");
+	if (!doc)
+		fail_msg("failed to parse synthetic erase XML");
+
+	ret = program_load_xml(&ops, doc, NULL, TEST_PROGRAM_FILE, false, false, NULL, TEST_INCDIR);
+	if (ret)
+		fail_msg("literal num_partition_sectors should be accepted, got %d", ret);
+
+	op = get_only_erase_op(&ops);
+	assert_int_equal(op->num_sectors, 33);
+	if (op->num_sectors_expr)
+		fail_msg("literal num_partition_sectors should not be treated as an expression");
+
+	firehose_free_ops(&ops);
+	xmlFreeDoc(doc);
+}
+
+static void assert_erase_rejected(const char *num_partition_sectors)
+{
+	struct list_head ops = LIST_INIT(ops);
+	xmlDoc *doc;
+	int ret;
+
+	doc = build_erase_doc(num_partition_sectors);
+	if (!doc)
+		fail_msg("failed to parse synthetic erase XML");
+
+	ret = program_load_xml(&ops, doc, NULL, TEST_PROGRAM_FILE, false, false, NULL, TEST_INCDIR);
+	if (!ret)
+		fail_msg("num_partition_sectors='%s' should be rejected", num_partition_sectors);
+	if (!list_empty(&ops))
+		fail_msg("rejected erase tag should not append firehose ops");
+
+	xmlFreeDoc(doc);
+}
+
+static void test_erase_num_sectors_zero_is_rejected(void **state)
+{
+	(void)state;
+
+	assert_erase_rejected("0");
+}
+
+static void test_erase_num_sectors_empty_is_rejected(void **state)
+{
+	(void)state;
+
+	assert_erase_rejected("");
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -431,6 +563,10 @@ int main(void)
 		cmocka_unit_test(test_current_directory_is_used_when_path_resolution_misses),
 		cmocka_unit_test(test_missing_file_fails_without_allow_missing),
 		cmocka_unit_test(test_missing_file_is_tolerated_with_allow_missing),
+		cmocka_unit_test(test_erase_num_sectors_expression_is_deferred),
+		cmocka_unit_test(test_erase_num_sectors_literal_is_parsed),
+		cmocka_unit_test(test_erase_num_sectors_zero_is_rejected),
+		cmocka_unit_test(test_erase_num_sectors_empty_is_rejected),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);

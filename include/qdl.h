@@ -204,6 +204,8 @@ int load_sahara_image(struct qdl_zip *zip, const char *filename, struct sahara_i
 void sahara_images_free(struct sahara_image *images, size_t count);
 void print_hex_dump(const char *prefix, const void *buf, size_t len);
 unsigned int attr_as_unsigned(xmlNode *node, const char *attr, int *errors);
+unsigned int attr_as_unsigned_or_expr(xmlNode *node, const char *attr,
+				      const char **expr, int *errors);
 const char *attr_as_string(xmlNode *node, const char *attr, int *errors);
 bool attr_as_bool(xmlNode *node, const char *attr, int *errors);
 

@@ -534,7 +534,10 @@ static int zipper_storage_append_erase(struct zipper_storage_ctx *storage, struc
 		return -1;
 
 	xml_setpropf(node, "SECTOR_SIZE_IN_BYTES", "%u", op->sector_size);
-	xml_setpropf(node, "num_partition_sectors", "%u", op->num_sectors);
+	if (op->num_sectors_expr)
+		xml_setpropf(node, "num_partition_sectors", "%s", op->num_sectors_expr);
+	else
+		xml_setpropf(node, "num_partition_sectors", "%u", op->num_sectors);
 	xml_setpropf(node, "physical_partition_number", "%d", op->partition);
 	xml_setpropf(node, "start_sector", "%s", op->start_sector ? op->start_sector : "0");
 

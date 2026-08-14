@@ -37,7 +37,8 @@ static int load_erase_tag(struct list_head *ops, xmlNode *node, bool is_nand)
 	program->is_nand = is_nand;
 
 	program->sector_size = attr_as_unsigned(node, "SECTOR_SIZE_IN_BYTES", &errors);
-	program->num_sectors = attr_as_unsigned(node, "num_partition_sectors", &errors);
+	program->num_sectors = attr_as_unsigned_or_expr(node, "num_partition_sectors",
+							&program->num_sectors_expr, &errors);
 	program->partition = attr_as_unsigned(node, "physical_partition_number", &errors);
 	program->start_sector = attr_as_string(node, "start_sector", &errors);
 	if (is_nand) {
@@ -46,12 +47,17 @@ static int load_erase_tag(struct list_head *ops, xmlNode *node, bool is_nand)
 
 	if (errors) {
 		ux_err("errors while parsing erase tag\n");
+		free((void *)program->num_sectors_expr);
 		free((void *)program->start_sector);
 		free(program);
 		return -EINVAL;
 	}
 
-	if (!program->num_sectors) {
+	/*
+	 * A symbolic size such as "NUM_DISK_SECTORS-14168889." is resolved by
+	 * the programmer, so it is only the literal zero that is rejected here.
+	 */
+	if (!program->num_sectors && !program->num_sectors_expr) {
 		ux_err("erase tag with num_sectors=0 not allowed\n");
 		free((void *)program->start_sector);
 		free(program);

@@ -39,6 +39,13 @@ struct firehose_op {
 	unsigned int num_sectors;
 	const char *gpt_partition;
 
+	/*
+	 * erase: num_partition_sectors written as a firehose expression
+	 * (e.g. "NUM_DISK_SECTORS-14168889.") that only the programmer can
+	 * evaluate. When set, @num_sectors is 0 and this is forwarded verbatim.
+	 */
+	const char *num_sectors_expr;
+
 	/* program, erase */
 	unsigned int pages_per_block;
 	unsigned int file_offset;
