@@ -27,7 +27,7 @@ int read_op_load(struct list_head *ops, const char *read_op_file, const char *in
 	int errors;
 	char tmp[PATH_MAX];
 
-	doc = xmlReadFile(read_op_file, NULL, 0);
+	doc = qdl_xml_read_file(read_op_file);
 	if (!doc) {
 		ux_err("failed to parse read-type file \"%s\"\n", read_op_file);
 		return -EINVAL;

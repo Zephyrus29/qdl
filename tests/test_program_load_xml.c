@@ -64,15 +64,9 @@ static bool mock_path_exists(const char *path)
 	return false;
 }
 
-int mock_access(const char *path, int mode)
+bool qdl_file_exists(const char *path)
 {
-	assert_int_equal(mode, F_OK);
-
-	if (mock_path_exists(path))
-		return 0;
-
-	errno = ENOENT;
-	return -1;
+	return mock_path_exists(path);
 }
 
 int qdl_file_open(struct qdl_zip *qzip, const char *filename, struct qdl_file *file)

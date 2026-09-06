@@ -22,7 +22,37 @@ enum {
 	QDL_FILE_PROGRAM,
 };
 
-static int flashmap_resolve_path(char *path, size_t path_size, const char *filename, const char *incdir)
+/*
+ * Determine the directory holding the flashmap, which the files it lists are
+ * named relative to. Yields an empty string for a flashmap in the current
+ * directory, and - because a zip archive is just another path component -
+ * something like "build.zip/images" for a flashmap inside an archive.
+ */
+static void flashmap_get_basedir(char *dir, size_t dir_size, const char *filename)
+{
+	const char *sep;
+	size_t len;
+
+	dir[0] = '\0';
+
+	sep = strrchr(filename, '/');
+#ifdef _WIN32
+	if (!sep)
+		sep = strrchr(filename, '\\');
+#endif
+	if (!sep)
+		return;
+
+	len = sep - filename;
+	if (len == 0 || len >= dir_size)
+		return;
+
+	memcpy(dir, filename, len);
+	dir[len] = '\0';
+}
+
+static int flashmap_resolve_path(char *path, size_t path_size, const char *filename,
+				 const char *incdir, const char *basedir)
 {
 	if (!filename) {
 		ux_err("flashmap: filename is null\n");
@@ -31,17 +61,24 @@ static int flashmap_resolve_path(char *path, size_t path_size, const char *filen
 
 	if (incdir) {
 		snprintf(path, path_size, "%s/%s", incdir, filename);
-		if (access(path, F_OK))
-			snprintf(path, path_size, "%s", filename);
-	} else {
-		snprintf(path, path_size, "%s", filename);
+		if (qdl_file_exists(path))
+			return 0;
 	}
+
+	if (basedir && basedir[0]) {
+		snprintf(path, path_size, "%s/%s", basedir, filename);
+		if (qdl_file_exists(path))
+			return 0;
+	}
+
+	snprintf(path, path_size, "%s", filename);
 
 	return 0;
 }
 
 static int flashmap_get_legacy_programmer(struct qdl_zip *zip, struct json_value *layout,
-					  struct sahara_image *images, const char *incdir)
+					  struct sahara_image *images, const char *incdir,
+					  const char *basedir)
 {
 	struct json_value *programmers;
 	const char *filename;
@@ -66,7 +103,7 @@ static int flashmap_get_legacy_programmer(struct qdl_zip *zip, struct json_value
 		return -1;
 	}
 
-	if (flashmap_resolve_path(path, sizeof(path), filename, incdir))
+	if (flashmap_resolve_path(path, sizeof(path), filename, incdir, basedir))
 		return -1;
 
 	ux_debug("flashmap: selected programmer: %s\n", path);
@@ -75,7 +112,8 @@ static int flashmap_get_legacy_programmer(struct qdl_zip *zip, struct json_value
 }
 
 static int flashmap_get_programmer_map(struct qdl_zip *zip, struct json_value *layout,
-				       struct sahara_image *images, const char *incdir)
+				       struct sahara_image *images, const char *incdir,
+				       const char *basedir)
 {
 	struct json_value *programmers;
 	struct json_value *entry;
@@ -106,7 +144,7 @@ static int flashmap_get_programmer_map(struct qdl_zip *zip, struct json_value *l
 		}
 
 		filename = entry->u.string;
-		ret = flashmap_resolve_path(path, sizeof(path), filename, incdir);
+		ret = flashmap_resolve_path(path, sizeof(path), filename, incdir, basedir);
 		if (ret)
 			return ret;
 
@@ -129,12 +167,12 @@ static int flashmap_get_programmer_map(struct qdl_zip *zip, struct json_value *l
 
 static int flashmap_get_programmers(struct qdl_zip *zip, struct json_value *layout,
 				    struct sahara_image *images, const char *incdir,
-				    bool uses_programmer_map)
+				    const char *basedir, bool uses_programmer_map)
 {
 	if (uses_programmer_map)
-		return flashmap_get_programmer_map(zip, layout, images, incdir);
+		return flashmap_get_programmer_map(zip, layout, images, incdir, basedir);
 
-	return flashmap_get_legacy_programmer(zip, layout, images, incdir);
+	return flashmap_get_legacy_programmer(zip, layout, images, incdir, basedir);
 }
 
 static int flashmap_load_xml(struct list_head *ops, struct qdl_zip *zip, const char *filename,
@@ -221,7 +259,8 @@ out_close_file:
 }
 
 static int flashmap_enumerate_programmables(struct json_value *list, struct list_head *ops,
-					    struct qdl_zip *zip, const char *incdir)
+					    struct qdl_zip *zip, const char *incdir,
+					    const char *basedir)
 {
 	struct json_value *programmable;
 	struct json_value *files;
@@ -280,7 +319,7 @@ static int flashmap_enumerate_programmables(struct json_value *list, struct list
 				return -1;
 			}
 
-			if (flashmap_resolve_path(path, sizeof(path), file, incdir))
+			if (flashmap_resolve_path(path, sizeof(path), file, incdir, basedir))
 				return -1;
 
 			ret = flashmap_load_xml(ops, zip, path, is_nand, incdir);
@@ -427,6 +466,7 @@ int flashmap_load(struct list_head *ops, const char *filename, char *specifier,
 	unsigned int type_filter = 0;
 	unsigned int matched_ops = 0;
 	bool uses_programmer_map = false;
+	char basedir[PATH_MAX];
 	char *layout_selector;
 	const char *version;
 	const char *name;
@@ -441,6 +481,8 @@ int flashmap_load(struct list_head *ops, const char *filename, char *specifier,
 
 	if (!type_filter)
 		type_filter = ~0U;
+
+	flashmap_get_basedir(basedir, sizeof(basedir), filename);
 
 	ret = qdl_zip_open(filename, &zip);
 	if (ret < 0) {
@@ -507,7 +549,8 @@ int flashmap_load(struct list_head *ops, const char *filename, char *specifier,
 		goto out_free_json;
 	}
 
-	ret = flashmap_get_programmers(zip, layout, images, zip ? NULL : incdir, uses_programmer_map);
+	ret = flashmap_get_programmers(zip, layout, images, zip ? NULL : incdir,
+				       zip ? NULL : basedir, uses_programmer_map);
 	if (ret)
 		goto out_free_json;
 
@@ -519,7 +562,8 @@ int flashmap_load(struct list_head *ops, const char *filename, char *specifier,
 		goto out_free_json;
 	}
 
-	ret = flashmap_enumerate_programmables(programmable, &flashmap_ops, zip, zip ? NULL : incdir);
+	ret = flashmap_enumerate_programmables(programmable, &flashmap_ops, zip,
+					       zip ? NULL : incdir, zip ? NULL : basedir);
 	if (ret < 0) {
 		firehose_free_ops(&flashmap_ops);
 		sahara_images_free(images, MAPPING_SZ);

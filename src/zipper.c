@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <zip.h>
 
+#include "file.h"
 #include "flashmap.h"
 #include "firehose.h"
 #include "list.h"
@@ -177,7 +178,7 @@ static int zipper_add_file(zip_t *zip, const char *name, const char *path)
 	zip_source_t *source;
 	zip_int64_t idx;
 
-	source = zip_source_file(zip, path, 0, -1);
+	source = qdl_file_zip_source(zip, path, 0, -1);
 	if (!source) {
 		ux_err("failed to create zip file source for \"%s\"\n", path);
 		return -1;
@@ -366,8 +367,8 @@ static int zipper_register_raw_program_file(zip_t *zip, struct list_head *name_e
 		goto err_free_filename;
 	}
 
-	source = zip_source_file(zip, op->filename, (zip_uint64_t)op->sparse_offset,
-				 (zip_int64_t)raw_size);
+	source = qdl_file_zip_source(zip, op->filename, (zip_uint64_t)op->sparse_offset,
+				     (zip_int64_t)raw_size);
 	if (!source) {
 		ux_err("failed to create zip file source for \"%s\"\n", op->filename);
 		goto err_free_filename;

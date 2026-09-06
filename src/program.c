@@ -210,7 +210,7 @@ static int program_resolve_path(struct firehose_op *program, const char *program
 	/* Look for the file in include directory */
 	if (incdir) {
 		snprintf(candidate, sizeof(candidate), "%s/%s", incdir, filename);
-		if (!access(candidate, F_OK)) {
+		if (qdl_file_exists(candidate)) {
 			resolved = strdup(candidate);
 			if (!resolved)
 				return -ENOMEM;
@@ -230,7 +230,7 @@ static int program_resolve_path(struct firehose_op *program, const char *program
 		if (ret < 0 || (size_t)ret >= sizeof(candidate))
 			return -ENAMETOOLONG;
 
-		if (!access(candidate, F_OK)) {
+		if (qdl_file_exists(candidate)) {
 			resolved = strdup(candidate);
 			if (!resolved)
 				return -ENOMEM;
@@ -369,7 +369,7 @@ int program_load(struct list_head *ops, const char *program_file, bool is_nand,
 	xmlDoc *doc;
 	int errors;
 
-	doc = xmlReadFile(program_file, NULL, 0);
+	doc = qdl_xml_read_file(program_file);
 	if (!doc) {
 		ux_err("failed to parse program-type file \"%s\"\n", program_file);
 		return -EINVAL;

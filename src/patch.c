@@ -70,7 +70,7 @@ int patch_load(struct list_head *ops, const char *patch_file)
 	xmlDoc *doc;
 	int ret;
 
-	doc = xmlReadFile(patch_file, NULL, 0);
+	doc = qdl_xml_read_file(patch_file);
 	if (!doc) {
 		ux_err("failed to parse patch-type file \"%s\"\n", patch_file);
 		return -EINVAL;

@@ -177,6 +177,11 @@ void qdl_zip_put(struct qdl_zip *qzip)
 	(void)qzip;
 }
 
+bool qdl_file_exists(const char *filename)
+{
+	return find_mock_file(filename) != NULL;
+}
+
 int qdl_file_open(struct qdl_zip *qzip, const char *filename, struct qdl_file *file)
 {
 	const struct mock_file *mock_file;

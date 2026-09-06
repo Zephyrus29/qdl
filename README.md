@@ -182,6 +182,39 @@ using **::layout-name/storage1[,storage2...]**, for example:
 qdl flash installer.zip::layout1/ufs
 ```
 
+### Using files inside zip archives
+
+Anywhere QDL accepts a path, a zip archive can be used as if it were a
+directory: name the archive as a path component and carry on with the path of
+the file inside it. This applies to the arguments of every subcommand, to
+`--include`, and to the files referenced from a *flashmap.json*, a
+*contents.xml* or a *rawprogram.xml*:
+
+```bash
+qdl build.zip/prog_firehose_ddr.elf build.zip/rawprogram0.xml
+qdl flash build.zip/builds/main
+qdl --include build.zip/images prog_firehose_ddr.elf rawprogram0.xml
+```
+
+Relative filenames inside a descriptor are resolved next to the descriptor
+itself, so an XML stored in an archive finds its payloads in the same archive
+without any path having to be rewritten. `qdl flash <archive>` remains
+shorthand for the *flashmap.json* at the top of the archive.
+
+The paths given on the command line are searched in the `--include` folder
+too, so a build does not have to be addressed one way in an argument and
+another way in the XML describing it. Both of these work, and neither needs
+the archive to be in the current directory:
+
+```bash
+qdl --include releases installer.zip/prog_firehose_ddr.elf rawprogram0.xml
+qdl --include releases/installer.zip prog_firehose_ddr.elf rawprogram0.xml
+```
+
+Archives are opened read-only, so outputs - the destination of a `read`
+operation, a VIP digest table - must still be ordinary paths. An archive
+nested inside another archive is not supported.
+
 ### Flashing contents.xml
 
 QDL also supports flashing builds described by *contents.xml* files:

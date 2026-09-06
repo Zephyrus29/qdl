@@ -19,6 +19,17 @@
 
 bool qdl_debug;
 
+/* Contents lookups probe the filesystem; the archive-aware path is not under test. */
+bool qdl_file_exists(const char *filename)
+{
+	return access(filename, F_OK) == 0;
+}
+
+xmlDoc *qdl_xml_read_file(const char *filename)
+{
+	return xmlReadFile(filename, NULL, 0);
+}
+
 void ux_err(const char *fmt, ...)
 {
 	(void)fmt;

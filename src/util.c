@@ -335,6 +335,44 @@ err_close:
 	return -1;
 }
 
+/**
+ * qdl_xml_read_file() - parse an XML document from a file
+ * @filename: file to be parsed
+ *
+ * Drop-in replacement for xmlReadFile() that reads the document through
+ * qdl_file_open(), so that documents stored inside a zip archive can be
+ * addressed by path, just like those in a directory.
+ *
+ * Returns: the parsed document, or NULL on error
+ */
+xmlDoc *qdl_xml_read_file(const char *filename)
+{
+	struct qdl_file file;
+	xmlDoc *doc;
+	size_t len;
+	void *buf;
+
+	if (qdl_file_open(NULL, filename, &file) < 0)
+		return NULL;
+
+	buf = qdl_file_load(&file, &len);
+	qdl_file_close(&file);
+	if (!buf)
+		return NULL;
+
+	if (len > INT_MAX) {
+		ux_err("\"%s\" is too large for the XML parser\n", filename);
+		free(buf);
+		return NULL;
+	}
+
+	doc = xmlReadMemory(buf, (int)len, filename, NULL, 0);
+
+	free(buf);
+
+	return doc;
+}
+
 void sahara_images_free(struct sahara_image *images, size_t count)
 {
 	for (size_t i = 0; i < count; i++) {

@@ -92,7 +92,6 @@ if cmocka_dep.found()
     ],
     dependencies : common_dep + [cmocka_dep],
     include_directories : inc,
-    c_args : ['-Daccess=mock_access'],
   )
 
   test(
@@ -150,6 +149,24 @@ if cmocka_dep.found()
   test(
     'contents XML parsing',
     test_contents_xml,
+    suite: 'unit',
+    protocol: 'tap',
+    env: ['CMOCKA_MESSAGE_OUTPUT=TAP'],
+  )
+
+  test_zip_path = executable('test_zip_path',
+    sources : [
+      'test_zip_path.c',
+      'common.c',
+      file_src,
+    ],
+    dependencies : common_dep + [cmocka_dep],
+    include_directories : inc,
+  )
+
+  test(
+    'zip archives as directories',
+    test_zip_path,
     suite: 'unit',
     protocol: 'tap',
     env: ['CMOCKA_MESSAGE_OUTPUT=TAP'],

@@ -464,7 +464,7 @@ int contents_load_xml(struct contents *contents, const char *filename)
 	xmlDoc *doc;
 	int ret;
 
-	doc = xmlReadFile(filename, NULL, 0);
+	doc = qdl_xml_read_file(filename);
 	if (!doc) {
 		ux_err("failed to parse contents file \"%s\"\n", filename);
 		return -1;
@@ -999,7 +999,7 @@ int contents_resolve_path(struct contents_filter *filter, const char *filename, 
 		qdl_pathbuf_dirname(&probe);
 		qdl_pathbuf_push(&probe, filename);
 
-		if (!access(probe.buf, F_OK)) {
+		if (qdl_file_exists(probe.buf)) {
 			qdl_pathbuf_dup(path, &probe);
 			return 1;
 		}

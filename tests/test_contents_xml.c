@@ -20,13 +20,20 @@
 #include <cmocka.h>
 #include <libxml/parser.h>
 
-static xmlDocPtr mock_xmlReadFile(const char *filename, const char *encoding, int options);
+static xmlDocPtr mock_qdl_xml_read_file(const char *filename);
 
-#define xmlReadFile mock_xmlReadFile
+#define qdl_xml_read_file mock_qdl_xml_read_file
 #include "../src/contents.c"
-#undef xmlReadFile
+#undef qdl_xml_read_file
 
 bool qdl_debug;
+
+/* Contents lookups probe the filesystem; the archive-aware path is not under test. */
+bool qdl_file_exists(const char *filename)
+{
+	return access(filename, F_OK) == 0;
+}
+
 static int mock_load_sahara_ret = -1;
 static int mock_decode_sahara_ret = -1;
 static unsigned int mock_load_call_count;
@@ -262,11 +269,9 @@ static const char contents_xml_storage_only[] =
 static const char *mock_contents_xml_text;
 static const char *mock_invalid_xml_text;
 
-static xmlDocPtr mock_xmlReadFile(const char *filename, const char *encoding, int options)
+static xmlDocPtr mock_qdl_xml_read_file(const char *filename)
 {
 	const char *xml;
-
-	(void)encoding;
 
 	if (!strcmp(filename, TEST_CONTENTS_XML))
 		xml = mock_contents_xml_text;
@@ -275,7 +280,7 @@ static xmlDocPtr mock_xmlReadFile(const char *filename, const char *encoding, in
 	else
 		return NULL;
 
-	return xml ? xmlReadMemory(xml, strlen(xml), filename, NULL, options) : NULL;
+	return xml ? xmlReadMemory(xml, strlen(xml), filename, NULL, 0) : NULL;
 }
 
 static void reset_programmer_mocks(void)

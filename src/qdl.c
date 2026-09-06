@@ -52,32 +52,91 @@ enum {
 
 bool qdl_debug;
 
+static int decode_verb(const char *arg)
+{
+	if (!strcmp(arg, "read"))
+		return QDL_CMD_READ;
+	if (!strcmp(arg, "write"))
+		return QDL_CMD_WRITE;
+	if (!strcmp(arg, "erase"))
+		return QDL_CMD_ERASE;
+	if (!strcmp(arg, "flash"))
+		return QDL_CMD_FLASH;
+	if (!strcmp(arg, "sha256"))
+		return QDL_CMD_SHA256;
+	if (!strcmp(arg, "reset"))
+		return QDL_CMD_RESET;
+
+	return -1;
+}
+
+/**
+ * qdl_include_path() - resolve a file against the --include folder
+ * @path: path as given by the user
+ * @incdir: --include folder, or NULL
+ *
+ * The files a build refers to are searched in the --include folder, so the
+ * paths named directly on the command line are searched there too - a build
+ * should not have to be addressed one way in an argument and another way in
+ * the XML describing it. An absolute path, or one not found below @incdir,
+ * is used as given.
+ *
+ * As the lookup goes through qdl_file_exists(), the include folder may
+ * itself be, or lie inside, a zip archive.
+ *
+ * Returns: a newly allocated path, or NULL when out of memory.
+ */
+static char *qdl_include_path(const char *path, const char *incdir)
+{
+	char candidate[PATH_MAX];
+	int ret;
+
+	if (!incdir || path_is_absolute(path))
+		return strdup(path);
+
+	ret = snprintf(candidate, sizeof(candidate), "%s/%s", incdir, path);
+	if (ret <= 0 || (size_t)ret >= sizeof(candidate))
+		return strdup(path);
+
+	if (!qdl_file_exists(candidate))
+		return strdup(path);
+
+	ux_debug("found \"%s\" in include folder as \"%s\"\n", path, candidate);
+
+	return strdup(candidate);
+}
+
+/*
+ * Resolve a command line argument that may be a file. Command verbs are
+ * returned unchanged, so a stray file of the same name in the include folder
+ * cannot shadow them.
+ */
+static char *qdl_input_path(const char *arg, const char *incdir)
+{
+	if (decode_verb(arg) >= 0)
+		return strdup(arg);
+
+	return qdl_include_path(arg, incdir);
+}
+
 static int detect_type(const char *verb)
 {
 	xmlNode *root;
 	xmlDoc *doc;
 	xmlNode *node;
 	int type = QDL_FILE_UNKNOWN;
+	int cmd;
 
-	if (!strcmp(verb, "read"))
-		return QDL_CMD_READ;
-	if (!strcmp(verb, "write"))
-		return QDL_CMD_WRITE;
-	if (!strcmp(verb, "erase"))
-		return QDL_CMD_ERASE;
-	if (!strcmp(verb, "flash"))
-		return QDL_CMD_FLASH;
-	if (!strcmp(verb, "sha256"))
-		return QDL_CMD_SHA256;
-	if (!strcmp(verb, "reset"))
-		return QDL_CMD_RESET;
+	cmd = decode_verb(verb);
+	if (cmd >= 0)
+		return cmd;
 
-	if (access(verb, F_OK)) {
+	if (!qdl_file_exists(verb)) {
 		ux_err("%s is not a verb and not a XML file\n", verb);
 		return -EINVAL;
 	}
 
-	doc = xmlReadFile(verb, NULL, 0);
+	doc = qdl_xml_read_file(verb);
 	if (!doc) {
 		ux_err("failed to parse XML file \"%s\"\n", verb);
 		return -EINVAL;
@@ -300,7 +359,26 @@ err:
  *
  * Returns: 0 on success, -1 otherwise.
  */
-static int decode_programmer(char *s, struct sahara_image *images)
+static int load_programmer_image(const char *filename, const char *incdir,
+				 struct sahara_image *image)
+{
+	char *path;
+	int ret;
+
+	path = qdl_include_path(filename, incdir);
+	if (!path) {
+		ux_err("internal error: unable to allocate memory for argument\n");
+		return -1;
+	}
+
+	ret = load_sahara_image(NULL, path, image);
+
+	free(path);
+
+	return ret;
+}
+
+static int decode_programmer(char *s, struct sahara_image *images, const char *incdir)
 {
 	struct sahara_image archive;
 	char *filename;
@@ -325,12 +403,12 @@ static int decode_programmer(char *s, struct sahara_image *images)
 			}
 
 			filename = &tail[1];
-			ret = load_sahara_image(NULL, filename, &images[id]);
+			ret = load_programmer_image(filename, incdir, &images[id]);
 			if (ret < 0)
 				return -1;
 		}
 	} else {
-		ret = load_sahara_image(NULL, s, &archive);
+		ret = load_programmer_image(s, incdir, &archive);
 		if (ret < 0)
 			return -1;
 
@@ -369,7 +447,8 @@ static void print_usage(FILE *out)
 	fprintf(out, " -f, --allow-missing\t\tAllow skipping of missing files during flashing\n");
 	fprintf(out, " -s, --storage=T\t\tSet target storage type T: <emmc|nand|nvme|spinor|ufs>\n");
 	fprintf(out, " -l, --finalize-provisioning\tProvision the target storage\n");
-	fprintf(out, " -i, --include=T\t\tSet an optional folder T to search for files\n");
+	fprintf(out, " -i, --include=T\t\tSet an optional folder T to search for files, including\n");
+	fprintf(out, "                \t\tthe files named on the command line\n");
 	fprintf(out, " -S, --serial=T\t\t\tSelect target by serial number T (e.g. <0AA94EFD>)\n");
 	fprintf(out, " -u, --out-chunk-size=T\t\tOverride chunk size for transaction with T\n");
 	fprintf(out, " -t, --create-digests=T\t\tGenerate table of digests in the T folder\n");
@@ -390,13 +469,17 @@ static void print_usage(FILE *out)
 	fprintf(out, " <segment-filter>\toptional glob-pattern to select which segments to ramdump\n");
 	fprintf(out, " <sahara-dev-node>\tSahara device node, e.g. /dev/mhi0_QAIC_SAHARA (ks)\n");
 	fprintf(out, " <id:file-path>\t\tmap a Sahara image id to a host file, repeatable (ks)\n");
-	fprintf(out, " <flashmap>\tflashmap JSON file, or ZIP archive with flashmap.json\n");
+	fprintf(out, " <flashmap>\tflashmap JSON file, or a directory or ZIP archive holding flashmap.json\n");
 	fprintf(out, " <contents>\tcontents XML file\n");
 	fprintf(out, " <specifier>\tcomma-separated list of specifiers, such as storage type, layout, and flavors\n");
+	fprintf(out, "\n");
+	fprintf(out, "Any path may traverse a ZIP archive as if it were a directory, e.g.\n");
+	fprintf(out, "build.zip/images/boot.img.\n");
 	fprintf(out, "\n");
 	fprintf(out, "Example: %s prog_firehose_ddr.elf rawprogram*.xml patch*.xml\n", __progname);
 	fprintf(out, "         %s flash contents.xml::ufs,spinor/safe_rtos\n", __progname);
 	fprintf(out, "         %s flash installer.zip::layout1/ufs\n", __progname);
+	fprintf(out, "         %s flash installer.zip/builds/main\n", __progname);
 }
 
 static int qdl_list(FILE *out)
@@ -778,11 +861,12 @@ static char *qdl_split_specifier(const char *param, char **specifier)
 static int qdl_cmd_flash(struct list_head *firehose_ops, const char *arg,
 			 const char *incdir, struct sahara_image *images)
 {
-	struct qdl_file flashmap;
-	struct qdl_zip *zip = NULL;
+	char candidate[PATH_MAX];
 	const char *dot;
 	char *specifier;
 	char *filename;
+	char *resolved;
+	char *flashmap = NULL;
 	char *tmp;
 	char *base;
 	int file_type = QDL_FILE_UNKNOWN;
@@ -795,9 +879,22 @@ static int qdl_cmd_flash(struct list_head *firehose_ops, const char *arg,
 		return -1;
 	}
 
-	tmp = strdup(filename);
-	if (!tmp)
+	/*
+	 * @specifier points into @filename, so the resolved path is kept
+	 * alongside it rather than replacing it.
+	 */
+	resolved = qdl_include_path(filename, incdir);
+	if (!resolved) {
+		free(filename);
 		return -1;
+	}
+
+	tmp = strdup(resolved);
+	if (!tmp) {
+		free(resolved);
+		free(filename);
+		return -1;
+	}
 
 	base = basename(tmp);
 	dot = strrchr(base, '.');
@@ -807,31 +904,43 @@ static int qdl_cmd_flash(struct list_head *firehose_ops, const char *arg,
 	} else if (dot && !strcmp(dot, ".json")) {
 		file_type = QDL_CMD_FLASH;
 	} else {
-		ret = qdl_zip_open(filename, &zip);
-		if (!ret) {
-			ret = qdl_file_open(zip, "flashmap.json", &flashmap);
-			if (!ret) {
-				qdl_file_close(&flashmap);
-				file_type = QDL_CMD_FLASH;
+		/*
+		 * Neither document was named directly, so treat the argument
+		 * as a container and look for a flashmap inside it. Zip
+		 * archives are traversed like directories, which makes this
+		 * one probe cover a plain directory, an archive, and any
+		 * directory within an archive.
+		 */
+		ret = snprintf(candidate, sizeof(candidate), "%s/flashmap.json", resolved);
+		if (ret > 0 && (size_t)ret < sizeof(candidate) && qdl_file_exists(candidate)) {
+			flashmap = strdup(candidate);
+			if (!flashmap) {
+				free(tmp);
+				free(resolved);
+				free(filename);
+				return -1;
 			}
-			qdl_zip_put(zip);
+
+			file_type = QDL_CMD_FLASH;
 		}
 	}
 	free(tmp);
 
 	switch (file_type) {
 	case QDL_FILE_CONTENTS:
-		ret = contents_load(firehose_ops, filename, specifier, images, incdir);
+		ret = contents_load(firehose_ops, resolved, specifier, images, incdir);
 		break;
 	case QDL_CMD_FLASH:
-		ret = flashmap_load(firehose_ops, filename, specifier, images, incdir);
+		ret = flashmap_load(firehose_ops, flashmap ? : resolved, specifier, images, incdir);
 		break;
 	default:
-		ux_err("flash input must be contents.xml, flashmap.json, or a zip containing flashmap.json\n");
+		ux_err("flash input must be contents.xml, flashmap.json, or a directory or zip containing flashmap.json\n");
 		ret = -1;
 		break;
 	}
 
+	free(flashmap);
+	free(resolved);
 	free(filename);
 
 	return ret;
@@ -955,6 +1064,7 @@ static int qdl_flash(int argc, char **argv)
 	struct sahara_image sahara_images[MAPPING_SZ] = {};
 	struct list_head firehose_ops = LIST_INIT(firehose_ops);
 	char *incdir = NULL;
+	char *input = NULL;
 	char *serial = NULL;
 	const char *vip_generate_dir = NULL;
 	const char *vip_table_path = NULL;
@@ -1111,15 +1221,24 @@ static int qdl_flash(int argc, char **argv)
 	 * "flash" subcommand. Handling of "flash" happens in the loop below.
 	 */
 	if (strcmp(argv[optind], "flash")) {
-		ret = decode_programmer(argv[optind++], sahara_images);
+		ret = decode_programmer(argv[optind++], sahara_images, incdir);
 		if (ret < 0)
 			goto out_cleanup;
 	}
 
 	do {
-		type = detect_type(argv[optind]);
+		/*
+		 * Resolve the argument against --include before looking at it,
+		 * so a file only present in the include folder is found the
+		 * same way as one named from inside an XML.
+		 */
+		input = qdl_input_path(argv[optind], incdir);
+		if (!input)
+			errx(1, "failed to allocate memory for argument");
+
+		type = detect_type(input);
 		if (type < 0 || type == QDL_FILE_UNKNOWN)
-			errx(1, "failed to detect file type of %s\n", argv[optind]);
+			errx(1, "failed to detect file type of %s\n", input);
 
 		/*
 		 * The usage synopsis lists input XML files and command verbs
@@ -1139,33 +1258,33 @@ static int qdl_flash(int argc, char **argv)
 
 		switch (type) {
 		case QDL_FILE_PATCH:
-			ret = patch_load(&firehose_ops, argv[optind]);
+			ret = patch_load(&firehose_ops, input);
 			if (ret < 0)
-				errx(1, "patch_load %s failed", argv[optind]);
+				errx(1, "patch_load %s failed", input);
 			break;
 		case QDL_FILE_PROGRAM:
-			ret = program_load(&firehose_ops, argv[optind],
+			ret = program_load(&firehose_ops, input,
 					   storage_type == QDL_STORAGE_NAND,
 					   allow_missing, NULL, incdir);
 			if (ret < 0)
-				errx(1, "program_load %s failed", argv[optind]);
+				errx(1, "program_load %s failed", input);
 
 			if (!allow_fusing && program_is_sec_partition_flashed(&firehose_ops))
 				errx(1, "secdata partition to be programmed, which can lead to irreversible"
 					" changes. Allow explicitly with --allow-fusing parameter");
 			break;
 		case QDL_FILE_READ:
-			ret = read_op_load(&firehose_ops, argv[optind], incdir);
+			ret = read_op_load(&firehose_ops, input, incdir);
 			if (ret < 0)
-				errx(1, "read_op_load %s failed", argv[optind]);
+				errx(1, "read_op_load %s failed", input);
 			break;
 		case QDL_FILE_UFS:
 			if (storage_type != QDL_STORAGE_UFS)
 				errx(1, "attempting to load provisioning config when storage isn't \"ufs\"");
 
-			ret = ufs_load(argv[optind], qdl_finalize_provisioning);
+			ret = ufs_load(input, qdl_finalize_provisioning);
 			if (ret < 0)
-				errx(1, "ufs_load %s failed", argv[optind]);
+				errx(1, "ufs_load %s failed", input);
 			break;
 		case QDL_CMD_READ:
 			if (optind + 2 >= argc)
@@ -1217,9 +1336,12 @@ static int qdl_flash(int argc, char **argv)
 				goto out_cleanup;
 			break;
 		default:
-			errx(1, "%s type not yet supported", argv[optind]);
+			errx(1, "%s type not yet supported", input);
 			break;
 		}
+
+		free(input);
+		input = NULL;
 	} while (++optind < argc);
 
 	ret = qdl_ensure_configured(&firehose_ops, storage_type);
@@ -1259,6 +1381,8 @@ static int qdl_flash(int argc, char **argv)
 	print_sha256_results(&firehose_ops);
 
 out_cleanup:
+	free(input);
+
 	if (qdl) {
 		if (vip_generate_dir)
 			vip_gen_finalize(qdl);

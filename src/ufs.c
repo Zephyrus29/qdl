@@ -131,7 +131,7 @@ int ufs_load(const char *ufs_file, bool finalize_provisioning)
 		return -EEXIST;
 	}
 
-	doc = xmlReadFile(ufs_file, NULL, 0);
+	doc = qdl_xml_read_file(ufs_file);
 	if (!doc) {
 		ux_err("failed to parse ufs-type file \"%s\"\n", ufs_file);
 		return -EINVAL;

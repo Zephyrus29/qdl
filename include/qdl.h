@@ -208,6 +208,7 @@ unsigned int attr_as_unsigned_or_expr(xmlNode *node, const char *attr,
 				      const char **expr, int *errors);
 const char *attr_as_string(xmlNode *node, const char *attr, int *errors);
 bool attr_as_bool(xmlNode *node, const char *attr, int *errors);
+xmlDoc *qdl_xml_read_file(const char *filename);
 
 void ux_init(void);
 void ux_err(const char *fmt, ...);
